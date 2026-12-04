@@ -1,0 +1,9 @@
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="0,0,9,0">
+  <TextBlock x:Name="Period" Foreground="#FF8B8B94" FontSize="10"/>
+  <TextBlock x:Name="Usage" FontSize="20" Foreground="#FFF4F4F5" FontWeight="SemiBold"/>
+  <ProgressBar x:Name="Meter" Height="3" Maximum="100" BorderThickness="0" Margin="0,2,0,4"
+               Background="#26FFFFFF" Foreground="#FF4ADE80"/>
+  <TextBlock x:Name="Reset" Foreground="#FFD4D4D8" FontSize="10" TextWrapping="Wrap"/>
+  <TextBlock x:Name="Countdown" Foreground="#FF8B8B94" FontSize="10" TextWrapping="Wrap"/>
+</StackPanel>
