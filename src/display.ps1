@@ -16,7 +16,8 @@ function New-ProviderState([string]$name) {
         [void]$row.FindName('Windows').Children.Add($cell)
     }
     [void]$UI.ProviderRows.Children.Add($row)
-    @{ Name=$name; Status=$row.FindName('Status'); Cells=$cells; Sample=$null; Error=$null
+    @{ Name=$name; Row=$row; SignedOut=$null; Discard=$false; AccountAction=$null; AccountProcess=$null; AccountMessage=$null
+       Status=$row.FindName('Status'); Cells=$cells; Sample=$null; Error=$null
        Worker=$null; Pending=$null; Next=[datetime]::MinValue }
 }
 
@@ -53,6 +54,9 @@ function Update-UsageDisplay {
     $lines = @()
     $peak = $null
     foreach ($state in $script:Providers.Values) {
+        $enabled = [bool]$script:Cfg["enable$($state.Name)"]
+        $state.Row.Visibility = if ($enabled) { 'Visible' } else { 'Collapsed' }
+        if (-not $enabled) { continue }
         $sample = $state.Sample
         $old = $sample -and ((Get-Date) - $sample.At).TotalSeconds -gt [math]::Max(300,2*$script:Cfg.usageIntervalSeconds)
         $stale = $old -or [bool]$state.Error
@@ -62,6 +66,12 @@ function Update-UsageDisplay {
             $prefix = if ($stale) { L 'Старые данные' 'Stale' } elseif ($sample.Source -eq 'Claude Desktop') { L 'Снимок' 'Snapshot' } else { L 'Обновлено' 'Updated' }
             $state.Status.Text = "$prefix $stamp"
             $state.Status.ToolTip = (@($sample.Source,$sample.At.ToString('f'),$state.Error) -ne $null) -join [Environment]::NewLine
+        } elseif ($state.AccountAction) {
+            $state.Status.Text = if ($state.AccountAction -eq 'Login') { L 'Вход…' 'Signing in…' } else { L 'Выход…' 'Signing out…' }
+            $state.Status.ToolTip = $null
+        } elseif ($state.SignedOut) {
+            $state.Status.Text = L 'Вход не выполнен' 'Signed out'
+            $state.Status.ToolTip = $state.Error
         } elseif ($state.Error) {
             $state.Status.Text = L 'Нет данных' 'Unavailable'
             $state.Status.ToolTip = $state.Error
@@ -78,11 +88,14 @@ function Update-UsageDisplay {
             } else { '—' }
         }
         $marker = if ($stale -and $sample) { '*' } else { '' }
-        $lines += "$($state.Name)$marker  $($parts -join ' / ')"
+        $summary = if ($state.SignedOut -and -not $state.AccountAction) { L 'Нет входа' 'Signed out' } else { $parts -join ' / ' }
+        $lines += "$($state.Name)$marker  $summary"
     }
     if ($null -eq $peak) { Set-TrayIcon '–' $Palette.dead.Drawing }
     else { Set-TrayIcon ('{0:0}' -f $peak) $Palette[(Get-Level $peak)].Drawing }
-    $notify.Text = (@((L '5ч / неделя' '5h / week')) + $lines) -join [Environment]::NewLine
+    $UI.NoProviders.Text = L 'Включите провайдера в настройках.' 'Enable a provider in Settings.'
+    $UI.NoProviders.Visibility = if ($lines.Count) { 'Collapsed' } else { 'Visible' }
+    $notify.Text = if ($lines.Count) { (@((L '5ч / неделя' '5h / week')) + $lines) -join [Environment]::NewLine } else { $UI.NoProviders.Text }
     Set-MascotMood @() @{session=$peak}
 }
 
@@ -90,37 +103,114 @@ function Request-Refresh {
     foreach ($state in $script:Providers.Values) { $state.Next = [datetime]::MinValue }
 }
 
+function Reset-ProviderRead($state) {
+    if ($state.Pending -and -not $state.Discard) {
+        $state.Discard = $true
+        [void]$state.Worker.BeginStop($null,$null)
+    }
+    $state.Sample = $null
+    $state.Error = $null
+    $state.Next = [datetime]::MinValue
+}
+
+function Confirm-ProviderLogout([string]$name) {
+    if ($script:Preview) { return $false }
+    $message = (L 'Выйти из {0} CLI? Это также завершит сеанс CLI в терминале Windows.' 'Sign out of {0} CLI? This signs out the CLI used by your Windows terminal as well.') -f $name
+    return [Windows.MessageBox]::Show($setWin,$message,"$name CLI",'YesNo','Warning','No') -eq 'Yes'
+}
+
+function Mark-ClaudeAccountChange($state) {
+    if ($state.Name -ne 'Claude') { return }
+    $script:Cfg.claudeDesktopAfter = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    try { Save-Config $script:Cfg } catch { Write-WidgetLog 'account preference' $_ }
+}
+
+function Invoke-ProviderAccountAction($state, [ValidateSet('Login','Logout')]$action) {
+    if ($state.AccountProcess -or $null -eq $state.SignedOut -or ($action -eq 'Login') -ne $state.SignedOut) { return }
+    if ($action -eq 'Logout' -and -not (Confirm-ProviderLogout $state.Name)) { return }
+    try {
+        $state.AccountProcess = Start-ProviderAccountProcess $state.Name $action
+        $state.AccountAction = $action
+        $state.AccountMessage = $null
+        Reset-ProviderRead $state
+        Mark-ClaudeAccountChange $state
+    } catch { $state.AccountMessage = $_.Exception.Message }
+    $script:SetKey = $null
+    Update-Settings
+    Update-UsageDisplay
+}
+
+function Complete-ProviderAccountAction($state) {
+    $process = $state.AccountProcess
+    if ($process.ExitCode -eq 0) {
+        Mark-ClaudeAccountChange $state
+        $state.SignedOut = $state.AccountAction -eq 'Logout'
+        $state.AccountMessage = if ($state.SignedOut) { L 'Вход не выполнен' 'Signed out' } else { L 'Вход выполнен' 'Signed in' }
+    } else {
+        $state.AccountMessage = (L 'Действие не завершено (код {0}). Попробуйте снова.' 'Account action did not complete (exit {0}). Please try again.') -f $process.ExitCode
+    }
+    $process.Dispose()
+    $state.AccountProcess = $null
+    $state.AccountAction = $null
+    $state.Next = [datetime]::MinValue
+    $script:SetKey = $null
+    Update-Settings
+}
+
 function Update-Widget {
     $changed = $false
     foreach ($state in $script:Providers.Values) {
+        $enabled = [bool]$script:Cfg["enable$($state.Name)"]
+        if ($state.AccountProcess -and $state.AccountProcess.HasExited) {
+            Complete-ProviderAccountAction $state
+            $changed = $true
+        }
         if ($state.Pending -and $state.Pending.IsCompleted) {
             try {
                 $result = $state.Worker.EndInvoke($state.Pending)
+                if ($state.Discard) { continue }
                 if ($state.Worker.HadErrors) { throw $state.Worker.Streams.Error[0] }
                 $new = $result[0]
                 if (-not $new) { throw 'No sample returned.' }
-                if ($state.Sample -and $new.At -lt $state.Sample.At) {
-                    $state.Error = 'Latest available snapshot predates the displayed sample.'
+                if ($new.SignedOut -and -not $state.SignedOut) { Mark-ClaudeAccountChange $state }
+                if ($state.SignedOut -ne [bool]$new.SignedOut) { $state.AccountMessage = $null }
+                $state.SignedOut = [bool]$new.SignedOut
+                if ($state.SignedOut) {
+                    $state.Sample = $null
+                    $state.Error = $null
                 } else {
+                    if ($new.UsageError) { $state.Error = $new.UsageError; continue }
+                    if ($state.Sample -and $new.At -lt $state.Sample.At) {
+                        $state.Error = 'Latest available snapshot predates the displayed sample.'
+                        continue
+                    }
                     $state.Sample = $new
                     $state.Error = $null
                 }
-            } catch { $state.Error = $_.Exception.Message }
+            } catch {
+                if (-not $state.Discard) {
+                    $state.SignedOut = $null
+                    $state.AccountMessage = $null
+                    $state.Error = $_.Exception.Message
+                }
+            }
             finally {
                 $state.Worker.Dispose()
                 $state.Worker = $null
                 $state.Pending = $null
-                $state.Next = (Get-Date).AddSeconds($script:Cfg.usageIntervalSeconds)
+                $state.Next = if ($state.Discard) { [datetime]::MinValue } else { (Get-Date).AddSeconds($script:Cfg.usageIntervalSeconds) }
+                $state.Discard = $false
                 $changed = $true
             }
         }
-        if (-not $script:Preview -and -not $state.Pending -and (Get-Date) -ge $state.Next) {
+        if ($enabled -and -not $state.AccountProcess -and -not $script:Preview -and -not $state.Pending -and (Get-Date) -ge $state.Next) {
             $worker = [PowerShell]::Create()
-            [void]$worker.AddScript('param($file,$provider) . $file; Read-WidgetProvider $provider').AddArgument((Join-Path $PSScriptRoot 'providers.ps1')).AddArgument($state.Name)
+            [void]$worker.AddScript('param($file,$provider,$after) . $file; Read-WidgetProvider $provider $after').AddArgument((Join-Path $PSScriptRoot 'providers.ps1')).AddArgument($state.Name).AddArgument($script:Cfg.claudeDesktopAfter)
             $state.Worker = $worker
             $state.Pending = $worker.BeginInvoke()
         }
     }
+    if ($changed -and $script:SetTab -eq 'data') { Update-Settings }
     if ($changed -or (Get-Date) -ge $script:NextDisplay) {
         Update-UsageDisplay
         $script:NextDisplay = (Get-Date).AddSeconds(10)

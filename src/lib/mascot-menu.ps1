@@ -13,7 +13,6 @@ function New-MascotMenu {
     $auto.Header = T 'mm.auto'
     $auto.add_Click({
         Stop-MascotDemo
-        $script:Mz.forceHearts = $null
         $script:Sky.force = $null; $script:Sky.forceWx = $null; $script:Sky.key = ''
         Update-SkyTip
     })
@@ -59,34 +58,6 @@ function New-MascotMenu {
     })
     $cm.Items.Add($crit) | Out-Null
     $items.crit = $crit
-
-    # Hearts: -1 - from the real limit, otherwise the number of halves 0..6.
-    $hearts = New-Object System.Windows.Controls.MenuItem
-    $hearts.Header = T 'mm.hearts'
-    $items.hearts = @()
-    $heartNames = @(@(-1, (T 'mm.byLimit')), @(6, '3'), @(5, '2½'), @(4, '2'), @(3, '1½'),
-                    @(2, '1'), @(1, '½'), @(0, '0'))
-    foreach ($hn in $heartNames) {
-        $mi = New-Object System.Windows.Controls.MenuItem
-        $mi.Header = $hn[1]
-        $mi.Tag    = [int]$hn[0]
-        $mi.add_Click({
-            param($s, $e)
-            if ($script:Mz.drainT -ge 0) { Stop-MascotDemo }
-            $script:Mz.forceHearts = $(if ($s.Tag -lt 0) { $null } else { $s.Tag })
-        })
-        $hearts.Items.Add($mi) | Out-Null
-        $items.hearts += $mi
-    }
-    $hearts.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
-    $drain = New-Object System.Windows.Controls.MenuItem
-    $drain.Header = T 'mm.drain'
-    $drain.add_Click({
-        Stop-MascotDemo
-        $script:Mz.drainT = 0
-    })
-    $hearts.Items.Add($drain) | Out-Null
-    $cm.Items.Add($hearts) | Out-Null
 
     # Sky: time of day and weather set manually.
     $sky = New-Object System.Windows.Controls.MenuItem
@@ -136,11 +107,8 @@ function New-MascotMenu {
     $cm.add_Opened({
         $m = $script:Mz
         $i = $script:MascotMenu
-        $i.auto.IsChecked = (-not $m.force -and -not $m.forceCrit -and $m.demo -lt 0 -and
-                             $null -eq $m.forceHearts)
+        $i.auto.IsChecked = (-not $m.force -and -not $m.forceCrit -and $m.demo -lt 0)
         foreach ($mi in $i.moods) { $mi.IsChecked = ($m.demo -lt 0 -and $m.force -eq $mi.Tag) }
-        $fh = $(if ($null -eq $m.forceHearts -or $m.drainT -ge 0) { -1 } else { [int]$m.forceHearts })
-        foreach ($mi in $i.hearts) { $mi.IsChecked = ($mi.Tag -eq $fh) }
         $i.crit.IsChecked = $m.forceCrit
         $i.sky.IsEnabled = ($UI.Sky.Visibility -eq 'Visible')
         foreach ($mi in $i.phases) { $mi.IsChecked = ("$($script:Sky.force)" -eq $mi.Tag) }
@@ -181,8 +149,7 @@ $mascotTimer.add_Tick({
 
 function Sync-Mascot {
     $show = [bool]$script:Cfg.showMascot
-    $UI.MascotArea.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
-    if (-not $show) { $UI.Hearts.Visibility = 'Collapsed'; $script:Mz.halves = $null }
+    $UI.MascotRow.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
     $sky = $show -and [bool]$script:Cfg.showSky -and -not $script:Sky.broken
     $UI.Sky.Visibility = $(if ($sky) { 'Visible' } else { 'Collapsed' })
     $run = $show -and $win.IsVisible -and -not $script:Mz.broken

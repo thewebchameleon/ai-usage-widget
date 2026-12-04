@@ -12,6 +12,24 @@ function Apply-Settings {
     Update-Settings
 }
 
+# The Startup shortcut is the preference. Preview windows use an isolated folder.
+$startupFolder = if ($script:Preview) { $script:DataRoot } else { [Environment]::GetFolderPath('Startup','DoNotVerify') }
+$script:StartupLink = Join-Path $startupFolder 'AI Usage Widget.lnk'
+
+function Set-WidgetStartup([bool]$enabled) {
+    if (-not $enabled) {
+        [IO.File]::Delete($script:StartupLink)
+        return
+    }
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($script:StartupLink))
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($script:StartupLink)
+    $shortcut.TargetPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
+    $shortcut.Arguments = '"' + (Join-Path $script:Root 'start-widget.vbs') + '"'
+    $shortcut.WorkingDirectory = $script:Root
+    $shortcut.Save()
+}
+
 # The original tabbed settings shell and controls, adapted to this widget.
 $setMarkup=[xml](Convert-ThemeXaml (Get-Content (Join-Path $script:Root 'ui\settings.xaml') -Raw -Encoding UTF8))
 $setWin=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $setMarkup))
@@ -37,6 +55,7 @@ $UI.SetMore.Add_MouseLeftButtonDown({
 function Set-Setting([string]$key,$value) {
     $script:Cfg[$key]=$value
     Save-Config $script:Cfg
+    if ($key -in 'enableClaude','enableCodex') { Reset-ProviderRead $script:Providers[$key.Substring(6)] }
     Apply-Settings
 }
 function Set-SettingsTab([string]$tab) {
@@ -63,12 +82,52 @@ function Add-SetWindowPage($p) {
         Set-Setting 'opacity' ([math]::Min(1.0,[math]::Round([double]$script:Cfg.opacity+0.05,2)))
     }))
     [void]$p.Children.Add((New-SetToggle 'topmost' (T 'set.topmost')))
-    [void]$p.Children.Add((New-SetHeader (T 'set.shown')))
+    $startupSwitch = New-SetSwitch (T 'set.startWithWindows') ([IO.File]::Exists($script:StartupLink)) '' 'startWithWindows' {
+        param($s,$e)
+        $e.Handled = $true
+        try {
+            Set-WidgetStartup (-not [IO.File]::Exists($script:StartupLink))
+        } catch {
+            [void][Windows.MessageBox]::Show($setWin,$_.Exception.Message,(T 'set.startWithWindows'),'OK','Error')
+        }
+        Update-Settings
+    }
+    [void]$p.Children.Add($startupSwitch)
+    [void]$p.Children.Add((New-SetHeader (T 'set.mascot')))
     foreach ($key in @('showMascot','showSky')) {
         [void]$p.Children.Add((New-SetToggle $key (T "set.$key")))
     }
 }
 function Add-SetDataPage($p) {
+    [void]$p.Children.Add((New-SetHeader (L 'Провайдеры' 'Providers')))
+    foreach ($state in $script:Providers.Values) {
+        $name = $state.Name
+        [void]$p.Children.Add((New-SetToggle "enable$name" $name))
+        $actions = New-Object Windows.Controls.WrapPanel
+        $actions.Margin = '0,0,0,8'
+        if ($null -ne $state.SignedOut -and -not $state.AccountProcess) {
+            $action = if ($state.SignedOut) { 'Login' } else { 'Logout' }
+            $label = if ($action -eq 'Login') { (L 'Войти в {0} CLI' 'Sign in to {0} CLI') -f $name } else { (L 'Выйти из {0} CLI' 'Sign out of {0} CLI') -f $name }
+            $button = New-ListChip $label $false @{Name=$name; Action=$action} {
+                param($sender,$event)
+                $event.Handled = $true
+                Invoke-ProviderAccountAction $script:Providers[$sender.Tag.Name] $sender.Tag.Action
+            }
+            [void]$actions.Children.Add($button)
+        }
+        [void]$p.Children.Add($actions)
+        if ($state.AccountAction) {
+            $message = if ($state.AccountAction -eq 'Login') { L 'Завершите вход в окне CLI.' 'Complete sign-in in the CLI window.' } else { L 'Выход…' 'Signing out…' }
+            [void]$p.Children.Add((New-PanelText $message))
+        } elseif ($state.AccountMessage) {
+            [void]$p.Children.Add((New-PanelText $state.AccountMessage))
+        } elseif ($null -eq $state.SignedOut) {
+            $message = if (-not $script:Cfg["enable$name"]) { L 'Включите провайдера для проверки входа.' 'Enable this provider to check sign-in.' }
+                elseif ($state.Error) { L 'Не удалось проверить вход.' 'Sign-in status unavailable.' }
+                else { L 'Проверка входа…' 'Checking sign-in…' }
+            [void]$p.Children.Add((New-PanelText $message))
+        }
+    }
     [void]$p.Children.Add((New-SetHeader (L 'Обновление лимитов' 'Quota refresh')))
     $choices=New-Object Windows.Controls.WrapPanel
     foreach ($seconds in @(30,60,120,300)) {
@@ -85,11 +144,11 @@ function Add-SetDataPage($p) {
 }
 function Update-Settings {
     if (-not $setWin -or -not $setWin.IsVisible) { return }
-    $scale=[math]::Min(2.0,[double]$script:Cfg.scale)
-    $setWin.Content.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $setWin.Topmost=$win.Topmost
-    $UI.SetScroll.MaxHeight=[math]::Max(120.0,[math]::Min(460.0,([Windows.SystemParameters]::WorkArea.Height-100)/$scale-100))
-    $key="$script:SetTab|$($script:Cfg | ConvertTo-Json -Compress)"
+    $settingsScale = $setWin.Content.LayoutTransform.ScaleY
+    $UI.SetScroll.MaxHeight=[math]::Max(120.0,[math]::Min(460.0,[Windows.SystemParameters]::WorkArea.Height / $settingsScale - 100))
+    $accounts = @($script:Providers.Values | ForEach-Object { "$($_.SignedOut):$([bool]$_.Error)" }) -join '|'
+    $key="$script:SetTab|$accounts|$([IO.File]::Exists($script:StartupLink))|$($script:Cfg | ConvertTo-Json -Compress)"
     if ($key -eq $script:SetKey) { return }
     $script:SetKey=$key
     $UI.SetTitle.Text=(T 'set.title')+' · AI Usage'
@@ -128,10 +187,43 @@ function Show-Settings {
     if ($SmokeTheme) { Invoke-SettingsClick $script:SettingsThemes[$SmokeTheme] }
     Set-SettingsTab 'window'
     if ($null -ne $SmokeScale) { Set-Setting 'scale' ([double]$SmokeScale) }
+    $setWin.UpdateLayout()
+    $settingsSize=$setWin.RenderSize
+    $settingsOpacity=$setWin.Opacity
     $before=[double]$script:Cfg.scale
     Invoke-SettingsClick $script:SettingScaleMinus
     if ($script:Cfg.scale -ne [math]::Max(0.6,[math]::Round($before-0.1,2))) { throw 'Scale minus control failed' }
+    $originalOpacity=$script:Cfg.opacity
+    Set-Setting 'opacity' 0.4
+    $setWin.UpdateLayout()
+    if ($setWin.RenderSize -ne $settingsSize -or $setWin.Opacity -ne $settingsOpacity -or $win.Opacity -ne 0.4) {
+        throw 'Settings window changed size or opacity with the widget'
+    }
+    Set-Setting 'opacity' $originalOpacity
     Set-Setting 'scale' $before
+
+    $win.UpdateLayout()
+    $rowY=$UI.ProviderRows.TranslatePoint([Windows.Point]::new(0,0),$win).Y
+    Set-Setting 'showMascot' $false
+    $win.UpdateLayout()
+    if ($UI.ProviderRows.TranslatePoint([Windows.Point]::new(0,0),$win).Y -ge $rowY -or $mascotTimer.IsEnabled) {
+        throw 'Hidden mascot still occupies space or runs its animation'
+    }
+    Set-Setting 'showMascot' $true
+    $win.UpdateLayout()
+    if ($UI.ProviderRows.TranslatePoint([Windows.Point]::new(0,0),$win).Y -ne $rowY) { throw 'Mascot row was not restored' }
+
+    $startupSwitch = $UI.SetPage.Children | Where-Object Tag -eq 'startWithWindows'
+    Invoke-SettingsClick $startupSwitch
+    if (-not [IO.File]::Exists($script:StartupLink)) { throw 'Startup shortcut was not created' }
+    $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($script:StartupLink)
+    if ($shortcut.Arguments -ne ('"' + (Join-Path $script:Root 'start-widget.vbs') + '"') -or
+        $shortcut.TargetPath -ne (Join-Path ([Environment]::SystemDirectory) 'wscript.exe') -or $shortcut.WorkingDirectory -ne $script:Root) {
+        throw 'Startup shortcut points to the wrong launcher'
+    }
+    $startupSwitch = $UI.SetPage.Children | Where-Object Tag -eq 'startWithWindows'
+    Invoke-SettingsClick $startupSwitch
+    if ([IO.File]::Exists($script:StartupLink)) { throw 'Startup shortcut was not removed' }
     Set-SettingsTab 'data'
     Set-SettingsTab 'look'
     if ($SmokeScreenshot) { Export-SettingsPreview $SmokeScreenshot }

@@ -2,6 +2,7 @@
     usageIntervalSeconds = 60; scale = 1.35; opacity = 1.0; topmost = $false
     warnPercent = 75; critPercent = 90
     language = 'en'; theme = 'classic'; accent = $null; skin = 'classic'
+    enableClaude = $true; enableCodex = $true; claudeDesktopAfter = 0
     showMascot = $true; showSky = $true
     weatherIntervalSeconds = 900; weatherLat = $null; weatherLon = $null
     left = $null; top = $null

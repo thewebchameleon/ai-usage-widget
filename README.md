@@ -1,25 +1,31 @@
 # AI Usage Widget
 
-A floating Windows widget for Claude and Codex subscription usage. Each provider has a row showing the percentage used during its five-hour and weekly windows. Reported reset times appear below the bars. The animated Clawd mascot, skins and theme picker share one window and one tray icon.
+A floating Windows widget for Claude and Codex subscription usage. Each provider has a row showing the percentage used during its five-hour and weekly windows. Reported reset times appear below the bars. The animated mascot shares the window with both providers. A single tray icon shows their usage.
 
 ## Launch
 
 On Windows 10 or 11, double-click **start-widget.vbs**. It starts Windows PowerShell 5.1 without a console window. To open the widget from a terminal, use `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\widget.ps1`.
 
-Drag the title to move the widget. Click the gear for themes, skins, size, opacity, always-on-top and refresh interval. Click the minus to hide it. Double-click the tray icon to bring it back. The tray menu can refresh both providers or exit the widget.
+Drag the title to move the widget. Click the gear for themes, skins, size, opacity, always-on-top and refresh interval. Click the minus to hide it. Double-click the tray icon to bring it back. The tray menu can refresh enabled providers or exit the widget.
+
+In **Settings → Window**, enable **Start with Windows** to launch the widget when you sign in. This adds a shortcut to your Windows Startup folder. Turning the setting off removes the shortcut. You can also turn off **Mascot** to collapse the mascot row. The size and opacity controls apply to the usage widget.
+
+In **Settings → Data → Providers**, switch Claude or Codex off to hide its row and stop its checks. Each switch is saved independently and leaves the CLI signed in. With both off, the widget displays “Enable a provider in Settings.”
+
+Use **Sign out of Claude CLI** or **Sign out of Codex CLI** to end that CLI’s Windows login. The widget asks for confirmation and clears its displayed usage. **Sign in** opens the provider’s login flow. Once it finishes, an enabled provider refreshes automatically.
 
 ## How to read it
 
 - **5 hours used / Week used** shows the share already consumed. A dash means the provider did not report that window. An explicit zero appears as **0%**.
 - The reset line shows the local clock and a countdown when a timestamp can be interpreted. Claude reset strings with an unrecognized time zone retain their original clock and zone.
-- Both providers refresh independently, once per minute by default. **Updated** identifies a successful CLI read. **Snapshot** identifies a Claude Desktop sample. **Stale** identifies a failed refresh with a previous value, or a sample older than five minutes or twice the configured interval, whichever is longer. Hover over the row status for the source and sample time.
-- The tray badge shows the highest percentage across fresh windows. Its tooltip lists both providers in five-hour / weekly order. An asterisk marks stale data. Clawd’s hearts follow the same highest usage.
+- Both providers refresh independently, once per minute by default. **Updated** identifies a successful CLI read. **Snapshot** identifies a timestamped Claude Desktop reading. **Signed out** means the CLI has no active login. **Stale** identifies a failed refresh with a previous value, or a sample older than five minutes or twice the configured interval, whichever is longer. Hover over the row status for the source and sample time.
+- The tray badge shows the highest percentage across fresh windows. Its tooltip lists both providers in five-hour / weekly order. An asterisk marks stale data.
 
 ## Data sources
 
 Codex uses the local signed-in CLI and its App Server `account/rateLimits/read` method. The widget matches window durations, so accounts with a weekly limit alone show it in the weekly column.
 
-Claude uses `claude -p /usage --output-format text --no-session-persistence`. When the CLI returns only session costs, cannot sign in, or is unavailable, the widget reads the newest sample in `%APPDATA%\Claude\plan-usage-history.json` if present. That file contains percentages and a sample time. Claude Desktop controls its update schedule and omits reset times. Opening the Claude Desktop tray usage view can refresh its sample. To check CLI access to reset times, open a signed-in Claude Code terminal and run `/usage`.
+Claude checks its CLI login with `claude auth status` and reads usage with `claude -p /usage --output-format text --no-session-persistence`. Codex checks the account on the same App Server connection used for its usage request. If the signed-in Claude CLI cannot return usage, the widget can show a Claude Desktop snapshot from the same organization. It excludes snapshots recorded before the last account change in the widget. Signed-out rows always clear their percentages and reset times.
 
 Widget preferences and error logs live in `%LOCALAPPDATA%\AI Usage Widget`. The widget reads quotas without starting a Codex model turn or changing CLI settings.
 

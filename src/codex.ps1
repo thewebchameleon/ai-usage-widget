@@ -1,8 +1,5 @@
 ﻿#requires -Version 5.1
-function Get-CodexUsage {
-    [CmdletBinding()]
-    param([int]$TimeoutSeconds = 25)
-    $ErrorActionPreference = 'Stop'
+function Find-CodexCommand {
     $command = Get-Command codex.exe, codex.ps1 -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $command) {
         $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -21,14 +18,14 @@ function Get-CodexUsage {
             if ($native) { $executable = $native.FullName }
         }
     }
-    $info = New-Object System.Diagnostics.ProcessStartInfo
-    if ($executable.EndsWith('.exe')) {
-        $info.FileName = $executable
-        $info.Arguments = 'app-server'
-    } else {
-        $info.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $executable + '" app-server'
-    }
+    return $executable
+}
+
+function Get-CodexUsage {
+    [CmdletBinding()]
+    param([int]$TimeoutSeconds = 25)
+    $ErrorActionPreference = 'Stop'
+    $info = New-CliStartInfo (Find-CodexCommand) 'app-server'
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
@@ -65,9 +62,18 @@ function Get-CodexUsage {
         Send-Rpc @{ id = 1; method = 'initialize'; params = @{ clientInfo = @{ name = 'ai_usage_widget'; version = '0.1.0' } } }
         $initialized = Receive-Rpc 1
         Send-Rpc @{ method = 'initialized'; params = @{} }
-        Send-Rpc @{ id = 2; method = 'account/rateLimits/read' }
-        $usage = Receive-Rpc 2
-        return $usage
+        Send-Rpc @{ id = 3; method = 'account/read'; params = @{ refreshToken = $false } }
+        $account = Receive-Rpc 3
+        if (-not $account.PSObject.Properties['account']) { throw 'Could not determine the Codex CLI sign-in status.' }
+        if ($null -eq $account.account) {
+            return [pscustomobject]@{SignedOut=$true}
+        }
+        try {
+            Send-Rpc @{ id = 2; method = 'account/rateLimits/read' }
+            return Receive-Rpc 2
+        } catch {
+            return [pscustomobject]@{SignedOut=$false; UsageError=$_.Exception.Message}
+        }
     } finally {
         if ($started) {
             try { $process.StandardInput.Close() } catch {}

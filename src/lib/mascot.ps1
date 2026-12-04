@@ -184,8 +184,7 @@ foreach ($id in $ClawdSeqs.Keys) { $MascotActs[$id].len = $ClawdSeqs[$id].Count 
 $MascotDemo = @(
     @{ kind = 'mood'; id = 'sleep' }, @{ kind = 'mood'; id = 'doze' },
     @{ kind = 'mood'; id = 'idle' },  @{ kind = 'mood'; id = 'work' },
-    @{ kind = 'crit'; id = 'work' },  @{ kind = 'mood'; id = 'wait' },
-    @{ kind = 'drain'; id = 'idle' }
+    @{ kind = 'crit'; id = 'work' },  @{ kind = 'mood'; id = 'wait' }
 ) + @($MascotActs.Keys | Where-Object { -not $MascotActs[$_].noDemo } |
         ForEach-Object { @{ kind = 'act'; id = $_ } })
 
@@ -356,8 +355,7 @@ $script:Mz  = @{
     mood = 'idle'; crit = $false; idleSince = (Get-Date)
     act = $null; actT = 0
     force = $null; forceCrit = $false; demo = -1; demoT = 0
-    pct = $null; halves = $null; heartsKey = ''; lostT = -1; lostFrom = 0
-    forceHearts = $null; drainT = -1; loveT = -1; noteT = -1; confT = -1
+    pct = $null; noteT = -1; confT = -1
     busy = -1; waiting = 0; lastReset = $null; lastPct = $null
     broken = $false; buried = $false
 }
@@ -368,15 +366,13 @@ function Start-MascotAct([string]$name) {
     if ($name -eq 'celebrate') { Start-Confetti }
 }
 
-# Click on the mascot - a random Claude Code animation and a heart, if it is
-# free. Lying with the limit exhausted - its soul leaves the body instead.
+# Click on the mascot - a random animation when the mascot is free. Lying with the limit exhausted - its soul leaves the body instead.
 function Start-MascotClick {
     $m = $script:Mz
     if ($m.mood -eq 'dead' -or $m.cur -eq 'dead') {
         if (-not $m.act) { Start-MascotAct 'soul' }
         return
     }
-    $m.loveT = 0
     # Asleep in the burrow - does not come out, just opens its eyes and looks around.
     if ($m.buried -and $m.cur -eq 'sleep') {
         if (-not $m.act) { Start-MascotAct 'stir' }

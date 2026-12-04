@@ -32,13 +32,34 @@ $sample = ConvertFrom-CodexLimits ([pscustomobject]@{rateLimits=@{
 }})
 Assert ($sample.Session.Percent -eq 5 -and $sample.Week.Percent -eq 100) 'Legacy Codex response'
 
-$tempFile = [IO.Path]::GetTempFileName()
+# Use fixed auth/usage responses; never change the installed CLI's account.
+function Find-ClaudeCommand { 'test-claude.exe' }
+function Invoke-ClaudeRead($exe,$arguments) {
+    if ($arguments -eq 'auth status') { return @{Code=1;Text='{"loggedIn":false}'} }
+    throw 'Signed-out Claude must not request quota or load a Desktop snapshot.'
+}
+Assert ((Read-WidgetProvider Claude).SignedOut) 'Signed-out Claude'
+function Invoke-ClaudeRead($exe,$arguments) {
+    if ($arguments -eq 'auth status') { return @{Code=0;Text='{"loggedIn":true}'} }
+    return @{Code=0;Text='Current session: 31%'}
+}
+Assert ((Read-WidgetProvider Claude).Session.Percent -eq 31) 'Fresh Claude sample after sign-in'
+function Get-CodexUsage { [pscustomobject]@{SignedOut=$true} }
+Assert ((Read-WidgetProvider Codex).SignedOut) 'Signed-out Codex'
+$path = [IO.Path]::GetTempFileName()
 try {
-    [IO.File]::WriteAllText($tempFile,'{"version":2,"samples":[{"t":2000,"u":{"fh":0,"sd":40}},{"t":1000,"u":{"fh":60,"sd":99}}]}')
-    $sample = Read-ClaudeDesktopSample $tempFile
-    Assert ($sample.Session.Percent -eq 0 -and $sample.Week.Percent -eq 40 -and $sample.At.ToUniversalTime().Second -eq 2) 'Latest desktop sample and original timestamp'
-    [IO.File]::WriteAllText($tempFile,'{"version":1,"samples":[{"t":2000,"fh":null,"sd":75}]}')
-    $sample = Read-ClaudeDesktopSample $tempFile
-    Assert ($null -eq $sample.Session -and $sample.Week.Percent -eq 75) 'Older desktop history'
-} finally { [IO.File]::Delete($tempFile) }
-Write-Output 'Passed provider parsing, missing-window, timestamp and fallback checks.'
+    [IO.File]::WriteAllText($path,'{"version":2,"samples":[{"t":2000,"org":"current","u":{"fh":0,"sd":40}}]}')
+    $sample = Read-ClaudeDesktopSample $path 'current' 0
+    Assert ($sample.Session.Percent -eq 0 -and $sample.Week.Percent -eq 40) 'Authenticated same-organization fallback'
+    Assert ($null -eq (Read-ClaudeDesktopSample $path 'other' 0)) 'Other organization rejected'
+    Assert ($null -eq (Read-ClaudeDesktopSample $path 'current' 2000)) 'Sample from before account change rejected'
+} finally { [IO.File]::Delete($path) }
+
+$checks = @{Count=0}
+function Get-ClaudeAuthStatus($exe) {
+    $checks.Count++
+    return @{loggedIn=($checks.Count -eq 1);orgId='current'}
+}
+function Invoke-ClaudeRead($exe,$arguments) { throw 'Session ended while reading usage.' }
+Assert ((Read-WidgetProvider Claude).SignedOut -and $checks.Count -eq 2) 'Logout during refresh blocks fallback'
+Write-Output 'Passed provider parsing, sign-in status and missing-window checks.'

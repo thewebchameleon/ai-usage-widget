@@ -1,8 +1,18 @@
-﻿function Stop-MascotDemo {
+﻿# The mascot slows down as available quota decreases.
+$MascotEnergy = @{
+    6 = @{ speed = 1.25; hop = 300 }
+    5 = @{ speed = 1.0 }
+    4 = @{ speed = 0.9;  yawn = 350 }
+    3 = @{ speed = 0.75; yawn = 200; eyes = 'focus' }
+    2 = @{ speed = 0.55; yawn = 160; eyes = 'focus'; sweat = $true }
+    1 = @{ speed = 0.35; eyes = 'blink'; sweat = $true; stagger = $true; stumble = 220 }
+    0 = @{ speed = 0.0 }
+}
+
+function Stop-MascotDemo {
     $m = $script:Mz
     $m.demo = -1; $m.demoT = 0
     $m.force = $null; $m.forceCrit = $false; $m.act = $null
-    if ($m.drainT -ge 0) { $m.drainT = -1; $m.forceHearts = $null }
 }
 
 function Step-MascotDemo {
@@ -14,13 +24,11 @@ function Step-MascotDemo {
             'mood'  { $m.force = $s.id; $m.act = $null }
             'crit'  { $m.force = $s.id; $m.act = $null; $m.forceCrit = $true }
             'act'   { $m.force = 'idle'; $m.target = $null; Start-MascotAct $s.id }
-            'drain' { $m.force = 'work'; $m.act = $null; $m.drainT = 0 }
         }
     }
     $m.demoT++
     $len = switch ($s.kind) {
         'act'   { $MascotActs[$s.id].len + 12 }
-        'drain' { $DrainLen + 10 }
         default { 55 }
     }
     if ($m.demoT -ge $len) {
@@ -40,23 +48,14 @@ function Step-Mascot {
     if ($null -ne $m.target -and $m.target -gt $span) { $m.target = $span }
 
     if ($m.demo -ge 0) { Step-MascotDemo }
-    if ($m.drainT -ge 0) {
-        $m.forceHearts = [math]::Max(0, 6 - [math]::Floor($m.drainT / $DrainStep))
-        $m.drainT++
-        if ($m.drainT -ge $DrainLen) { $m.drainT = -1; $m.forceHearts = $null }
-    }
     # Update at animation time as well as on quota refresh, so thresholds do not
     # depend on polling intervals. Scene triggers read this same mood afterward.
     if (-not $m.force -and $m.mood -in @('idle','doze','sleep')) {
         $m.mood=Get-MascotActivityMood $script:LastChatUpdate
     }
     $mood = $(if ($m.force) { $m.force } else { $m.mood })
-    # Zero hearts - always lies down, including when set manually.
-    if ($null -ne $m.forceHearts -and [int]$m.forceHearts -eq 0) { $mood = 'dead' }
-    # Health from hearts; no data - "fine".
-    $halves = Get-Halves
-    $tierN  = $(if ($null -eq $halves) { 5 } else { $halves })
-    $tier   = $HealthTiers[$tierN]
+    $level = if ($null -eq $m.pct) { 5 } else { [int][math]::Ceiling((100 - $m.pct) * 6 / 100.0) }
+    $tier = $MascotEnergy[$level]
     $perky  = $tier.speed -ge 0.9   # lively enough to jump and whistle
     # Falling asleep - burrows into the sand once the current animation finishes;
     # waking up - climbs out of the burrow at once, whatever is playing.
@@ -173,8 +172,6 @@ function Step-Mascot {
     # Tired eyes on top of the normal and working ones.
     if ($tier.eyes -and -not $m.act -and $f.eyes -in @('open', 'focus')) { $f.eyes = $tier.eyes }
 
-    # Petted - pleased.
-    if ($m.loveT -ge 0 -and -not $m.act -and $f.eyes -eq 'open') { $f.eyes = 'happy' }
     # Whistling: notes, if there are no other bubbles.
     if ($m.noteT -ge 0) {
         if (-not $bubble -and $mood -eq 'idle') { $bubble = [string][char]0x266A }
@@ -249,8 +246,6 @@ function Step-Mascot {
         $UI.MascotSweat.Visibility = 'Collapsed'
     }
 
-    Step-Hearts
-
     # Dust from under the feet while running.
     for ($i = 0; $i -lt $script:Dust.Count; $i++) {
         $r = $script:Dust[$i]
@@ -281,20 +276,6 @@ function Step-Mascot {
         }
     }
 
-    # Petted (click) - a heart floats up.
-    if ($m.loveT -ge 0) {
-        $k = $m.loveT / 20.0
-        $l = $UI.MascotLove
-        $l.Visibility = 'Visible'
-        $l.Opacity    = 1 - $k
-        [System.Windows.Controls.Canvas]::SetLeft($l, $m.x + $MascotW / 2 - 5 + 2 * [math]::Sin($k * 6))
-        [System.Windows.Controls.Canvas]::SetBottom($l, 23 + $f.lift + 14 * $k)
-        $m.loveT++
-        if ($m.loveT -ge 20) { $m.loveT = -1 }
-    } else {
-        $UI.MascotLove.Visibility = 'Collapsed'
-    }
-
     # A spirit leaves the mouth of the lying Clawd and shimmers.
     if ($f.soul -gt 0.5) {
         $s = $UI.MascotSoul
@@ -309,13 +290,10 @@ function Step-Mascot {
 
     # Developer mode caption: what is being shown now.
     $tag = ''
-    if ($m.demo -ge 0 -or $m.force -or $m.forceCrit -or $null -ne $m.forceHearts) {
-        if ($m.drainT -ge 0) { $tag = $(if ($mood -eq 'dead') { T 'mood.dead' } else { T "health.$tierN" }) }
-        elseif ($m.act)      { $tag = T "act.$($m.act)" }
+    if ($m.demo -ge 0 -or $m.force -or $m.forceCrit) {
+        if ($m.act)      { $tag = T "act.$($m.act)" }
         elseif ($m.forceCrit) { $tag = T 'tag.sweat' }
         else                 { $tag = T "mood.$mood" }
-        # Hearts set manually - show the health level too.
-        if ($null -ne $m.forceHearts -and $m.drainT -lt 0 -and $mood -ne 'dead') { $tag = "$tag · $(T "health.$tierN")" }
         if ($m.demo -ge 0)   { $tag = (T 'tag.demo') -f ($m.demo + 1), $MascotDemo.Count, $tag }
         else                 { $tag = "dev · $tag" }
     }

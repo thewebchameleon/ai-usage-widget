@@ -14,8 +14,6 @@
         <TextBlock Text="AI USAGE" FontFamily="Segoe UI" FontSize="9.5"
                    FontWeight="SemiBold" Foreground="#FF8B8B94" VerticalAlignment="Center"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-<StackPanel x:Name="Hearts" Orientation="Horizontal" VerticalAlignment="Center"
-                      Margin="0,0,12,0" Background="Transparent" Visibility="Collapsed"/>
           <TextBlock x:Name="BtnSettings" Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="10"
                      Foreground="#FF8B8B94" Margin="0,0,10,0" VerticalAlignment="Center" Cursor="Hand"
                      Background="Transparent"/>
@@ -26,7 +24,7 @@
         </StackPanel>
       </Grid>
 
-      <Grid Height="38" Margin="0,0,0,5">
+      <Grid x:Name="MascotRow" Height="38" Margin="0,0,0,5">
         <!-- sky across the whole row, behind the percentage and the mascot -->
         <Border x:Name="Sky" Margin="0,0,0,-3" ClipToBounds="True"
                 ToolTipService.ShowDuration="60000">
@@ -53,7 +51,6 @@
                      Foreground="#FF8B8B94" Visibility="Collapsed" IsHitTestVisible="False"/>
           <TextBlock x:Name="MascotBubble" Width="12" TextAlignment="Center" FontFamily="Segoe UI"
                      FontSize="11" FontWeight="Bold" Visibility="Collapsed" IsHitTestVisible="False"/>
-          <Path x:Name="MascotLove" Fill="#FFF87171" Visibility="Collapsed" IsHitTestVisible="False"/>
           <Path x:Name="MascotSoul" Fill="#FFF4F4F5" Visibility="Collapsed" IsHitTestVisible="False"/>
           <TextBlock x:Name="MascotTag" Canvas.Left="0" Canvas.Top="0" FontFamily="Segoe UI"
                      FontSize="8" Foreground="#FF6B7280" IsHitTestVisible="False"/>
@@ -61,6 +58,8 @@
       </Grid>
 
       <StackPanel x:Name="ProviderRows"/>
+      <TextBlock x:Name="NoProviders" Margin="0,5" Foreground="#FFD4D4D8"
+                 Visibility="Collapsed" TextWrapping="Wrap"/>
     </StackPanel>
   </Border>
 </Window>
